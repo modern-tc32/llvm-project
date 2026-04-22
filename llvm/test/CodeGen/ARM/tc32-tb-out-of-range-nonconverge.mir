@@ -2,13 +2,9 @@
 
 # CHECK: bb.0:
 # CHECK-NEXT: successors: %bb.2
-# CHECK: tB %bb.2, 14
+# CHECK: tTC32B32 %bb.2
 # CHECK: bb.1:
-# CHECK-NEXT: successors: %bb.3
-# CHECK: tB %bb.3, 14
-# CHECK: bb.2:
-# CHECK-NEXT: successors: %bb.4
-# CHECK: tB %bb.4, 14
+# CHECK-NEXT: successors: %bb.2
 
 --- |
   define void @tb_out_of_range_nonconverge() { ret void }
