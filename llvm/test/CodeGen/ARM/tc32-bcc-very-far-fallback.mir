@@ -3,11 +3,7 @@
 # CHECK-LABEL: bb.0:
 # CHECK-NOT: tBfar
 # CHECK: tBcc %bb.1, 1
-# CHECK: tB %bb.[[HOP1:[0-9]+]]
-# CHECK: bb.[[HOP1]]:
-# CHECK: tB %bb.[[HOP2:[0-9]+]]
-# CHECK: bb.[[HOP2]]:
-# CHECK: tB %bb.[[FINAL:[0-9]+]]
+# CHECK: tTC32B32 %bb.[[FINAL:[0-9]+]]
 # CHECK: bb.[[FINAL]]:
 # CHECK: tPOP_RET
 
@@ -25,7 +21,7 @@ body:             |
     tPOP_RET 14, $noreg, def $pc
 
   bb.1:
-    dead $r0 = SPACE 5000, undef $r0
+    dead $r0 = SPACE 600000, undef $r0
 
   bb.2:
     tPOP_RET 14, $noreg, def $pc
