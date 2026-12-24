@@ -87,4 +87,13 @@ entry:
   call void asm sideeffect "msr CONTROL, $0", "r"(i32 %x)
   ret void
 }
+define void @disable_irq_padded() {
+; CHECK-LABEL: disable_irq_padded:
+; CHECK: tmov r1, #0
+; CHECK-NEXT: tstorerb r1, [r0]
+entry:
+  call void asm sideeffect "\09CPSID i @ enter; critical\0A\09", "~{memory}"()
+  ret void
+}
+
 declare void @llvm.arm.hint(i32 immarg)

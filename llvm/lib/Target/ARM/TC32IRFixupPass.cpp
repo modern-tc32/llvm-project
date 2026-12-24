@@ -15,6 +15,10 @@
 //   - other inline asm "mrs ..." -> zero value / erased
 //   - other inline asm "msr ..." -> erased
 //
+// Only an asm string holding exactly one of these instructions is rewritten. If
+// one of them is part of a longer string, that is an error: replacing the whole
+// string would silently drop the other instructions.
+//
 //===----------------------------------------------------------------------===//
 
 #include "ARM.h"
@@ -83,8 +87,32 @@ public:
     return F;
   }
 
+  // Splits an asm string into statements, without comments and blank ones.
+  static void getAsmStatements(StringRef Asm,
+                               SmallVectorImpl<StringRef> &Statements) {
+    SmallVector<StringRef, 4> Lines;
+    Asm.split(Lines, '\n', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+    for (StringRef Line : Lines) {
+      SmallVector<StringRef, 4> Parts;
+      Line.split('@').first.split(Parts, ';', /*MaxSplit=*/-1,
+                                  /*KeepEmpty=*/false);
+      for (StringRef Part : Parts)
+        if (!Part.trim().empty())
+          Statements.push_back(Part.trim());
+    }
+  }
+
+  static StringRef getMnemonic(StringRef Statement) {
+    return Statement.take_until([](char C) { return isSpace(C); });
+  }
+
+  static bool isRewrittenMnemonic(StringRef Mnemonic) {
+    return Mnemonic == "sev" || Mnemonic == "cpsid" || Mnemonic == "cpsie" ||
+           Mnemonic == "mrs" || Mnemonic == "msr";
+  }
+
   static StringRef getSystemRegisterName(StringRef LowerAsm, bool IsMRS) {
-    StringRef Args = LowerAsm.drop_front(IsMRS ? 4 : 4).trim();
+    StringRef Args = LowerAsm.drop_front(3).trim();
     size_t Comma = Args.find(',');
     if (Comma == StringRef::npos)
       return {};
@@ -162,10 +190,25 @@ public:
   bool handleInlineAsm(CallInst *CI,
                        SmallVectorImpl<Instruction *> &ToErase) {
     auto *IA = cast<InlineAsm>(CI->getCalledOperand());
-    StringRef AsmStr = IA->getAsmString();
-    std::string LowerAsm = AsmStr.lower();
+    std::string LowerAsm = IA->getAsmString().lower();
 
-    if (AsmStr.starts_with("sev")) {
+    SmallVector<StringRef, 4> Statements;
+    getAsmStatements(LowerAsm, Statements);
+    if (none_of(Statements, [](StringRef Statement) {
+          return isRewrittenMnemonic(getMnemonic(Statement));
+        }))
+      return false;
+
+    if (Statements.size() != 1)
+      return rejectUnsupportedInstruction(
+          *CI, ToErase,
+          "TC32 supports sev, cpsid, cpsie, mrs and msr only as the single "
+          "instruction of an inline asm statement");
+
+    StringRef Statement = Statements.front();
+    StringRef Mnemonic = getMnemonic(Statement);
+
+    if (Mnemonic == "sev") {
       // sev -> erase
       if (!CI->getType()->isVoidTy())
         CI->replaceAllUsesWith(UndefValue::get(CI->getType()));
@@ -173,12 +216,15 @@ public:
       return true;
     }
 
-    if (StringRef(LowerAsm).starts_with("cpsid ") ||
-        StringRef(LowerAsm).starts_with("cpsie ")) {
+    if (Mnemonic == "cpsid" || Mnemonic == "cpsie") {
+      if (Statement.drop_front(Mnemonic.size()).trim() != "i")
+        return rejectUnsupportedInstruction(
+            *CI, ToErase, "TC32 supports only the i flag of cpsid and cpsie");
+
       IRBuilder<> Builder(CI);
       Value *RegIrqEn = Builder.CreateIntToPtr(
           Builder.getInt32(TC32RegIrqEnAddr), PointerType::getUnqual(CI->getContext()));
-      Value *Enabled = Builder.getInt8(StringRef(LowerAsm).starts_with("cpsie ") ? 1 : 0);
+      Value *Enabled = Builder.getInt8(Mnemonic == "cpsie" ? 1 : 0);
       Builder.CreateAlignedStore(Enabled, RegIrqEn, Align(1))->setVolatile(true);
       if (!CI->getType()->isVoidTy())
         CI->replaceAllUsesWith(UndefValue::get(CI->getType()));
@@ -186,8 +232,8 @@ public:
       return true;
     }
 
-    if (StringRef(LowerAsm).starts_with("mrs ")) {
-      if (getSystemRegisterName(LowerAsm, /*IsMRS=*/true) == "primask") {
+    if (Mnemonic == "mrs") {
+      if (getSystemRegisterName(Statement, /*IsMRS=*/true) == "primask") {
         InlineAsm *NewIA = InlineAsm::get(
             IA->getFunctionType(), "tmrss ${0}", IA->getConstraintString(),
             IA->hasSideEffects(), IA->isAlignStack(), IA->getDialect());
@@ -203,8 +249,8 @@ public:
       return true;
     }
 
-    if (StringRef(LowerAsm).starts_with("msr ")) {
-      if (getSystemRegisterName(LowerAsm, /*IsMRS=*/false) == "primask") {
+    if (Mnemonic == "msr") {
+      if (getSystemRegisterName(Statement, /*IsMRS=*/false) == "primask") {
         InlineAsm *NewIA = InlineAsm::get(
             IA->getFunctionType(), "tmssr ${0}", IA->getConstraintString(),
             IA->hasSideEffects(), IA->isAlignStack(), IA->getDialect());
