@@ -440,12 +440,12 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
         int UOpc = Opc;
         switch (Opc) {
         default:
-          break;
+          continue;
         case ARM::t2BR_JT:
         case ARM::tBR_JTr:
           if (InlineJumpTables)
             ExpectedT2JumpTables.push_back(&I);
-          break;
+          continue;
         case ARM::Bcc:
           IsCond = true;
           UOpc = ARM::B;
@@ -482,7 +482,7 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
           break;
         case ARM::tBL:
           if (!STI->getTargetTriple().isTC32() || !I.getOperand(2).isMBB())
-            break;
+            continue;
           IsCall = true;
           DestOpnd = 2;
           UOpc = ARM::tB;
