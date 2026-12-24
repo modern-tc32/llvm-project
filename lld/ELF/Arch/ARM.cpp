@@ -509,6 +509,12 @@ bool ARM::needsThunk(RelExpr expr, RelType type, const InputFile *file,
   // undefined non-weak symbol will have been errored.
   if (s.isUndefined() && !s.isInPlt(ctx))
     return false;
+  // TC32 has a single instruction state, so bit 0 of the destination says
+  // nothing about interworking and only the branch range matters.
+  if (ctx.arg.emachine == EM_TC32) {
+    uint64_t dst = (expr == R_PLT_PC) ? s.getPltVA(ctx) : s.getVA(ctx);
+    return !inBranchRange(type, branchAddr, dst + a);
+  }
   // A state change from ARM to Thumb and vice versa must go through an
   // interworking thunk if the relocation type is not R_ARM_CALL or
   // R_ARM_THM_CALL.
