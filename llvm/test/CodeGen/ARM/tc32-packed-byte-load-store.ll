@@ -33,3 +33,18 @@ entry:
   %t = trunc i16 %s to i8
   ret i8 %t
 }
+
+; The bytes are read where the i32 was loaded, before it is overwritten.
+define i8 @load_i32_then_store(ptr %p) {
+; CHECK-LABEL: load_i32_then_store:
+; CHECK: tloadrb [[BYTE:r[0-9]+]], [r0, #1]
+; CHECK: tstorerb
+; CHECK-NOT: tloadrb
+; CHECK: tjex lr
+entry:
+  %v = load i32, ptr %p, align 1
+  store i32 0, ptr %p, align 1
+  %s = lshr i32 %v, 8
+  %t = trunc i32 %s to i8
+  ret i8 %t
+}

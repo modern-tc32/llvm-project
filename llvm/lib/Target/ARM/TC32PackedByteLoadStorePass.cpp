@@ -25,20 +25,16 @@ using namespace llvm;
 
 namespace {
 
-static Value *createPackedByteLoad(LoadInst &LI, uint64_t ByteOffset,
-                                   Instruction &InsertBefore) {
-  IRBuilder<> B(&InsertBefore);
+// The byte load has to be where the wide load was: anything between that load
+// and the users of its bytes may write to the same memory.
+static Value *createPackedByteLoad(LoadInst &LI, uint64_t ByteOffset) {
+  IRBuilder<> B(&LI);
   Type *I8Ty = B.getInt8Ty();
   Value *BasePtr = LI.getPointerOperand();
   Value *BytePtr = BasePtr;
   if (ByteOffset != 0)
     BytePtr = B.CreateConstGEP1_32(I8Ty, BasePtr, ByteOffset);
-  auto *NewLoad = B.CreateLoad(I8Ty, BytePtr);
-  NewLoad->setAlignment(Align(1));
-  NewLoad->setVolatile(LI.isVolatile());
-  if (LI.isAtomic())
-    NewLoad->setAtomic(LI.getOrdering(), LI.getSyncScopeID());
-  return NewLoad;
+  return B.CreateAlignedLoad(I8Ty, BytePtr, Align(1));
 }
 
 class TC32PackedByteLoadStorePass : public FunctionPass {
@@ -85,7 +81,9 @@ bool llvm::runTC32PackedByteLoadStore(Function &F) {
 
     unsigned BitWidth = cast<IntegerType>(LI->getType())->getBitWidth();
     SmallVector<Instruction *, 8> ToErase;
-    SmallVector<std::pair<Instruction *, Value *>, 8> Replacements;
+    // The truncations to replace and the byte offset each one reads. Nothing is
+    // created until every user is known to be replaceable.
+    SmallVector<std::pair<Instruction *, uint64_t>, 8> Bytes;
     bool Valid = true;
 
     for (User *U : LI->users()) {
@@ -100,8 +98,7 @@ bool llvm::runTC32PackedByteLoadStore(Function &F) {
           Valid = false;
           break;
         }
-        Value *Byte = createPackedByteLoad(*LI, 0, *Tr);
-        Replacements.push_back({Tr, Byte});
+        Bytes.push_back({Tr, 0});
         ToErase.push_back(Tr);
         continue;
       }
@@ -129,8 +126,7 @@ bool llvm::runTC32PackedByteLoadStore(Function &F) {
         break;
       }
 
-      Value *Byte = createPackedByteLoad(*LI, Shift / 8, *Tr);
-      Replacements.push_back({Tr, Byte});
+      Bytes.push_back({Tr, Shift / 8});
       ToErase.push_back(Tr);
       ToErase.push_back(Inst);
     }
@@ -138,17 +134,16 @@ bool llvm::runTC32PackedByteLoadStore(Function &F) {
     if (!Valid)
       continue;
 
-    for (auto &[OldInst, NewVal] : Replacements)
-      OldInst->replaceAllUsesWith(NewVal);
+    for (auto &[Tr, Offset] : Bytes)
+      Tr->replaceAllUsesWith(createPackedByteLoad(*LI, Offset));
 
     for (Instruction *I : reverse(ToErase))
       if (I->use_empty())
         I->eraseFromParent();
 
-    if (LI->use_empty()) {
+    if (LI->use_empty())
       LI->eraseFromParent();
-      Changed = true;
-    }
+    Changed = true;
   }
 
   return Changed;
