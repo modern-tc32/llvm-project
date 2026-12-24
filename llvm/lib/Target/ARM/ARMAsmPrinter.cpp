@@ -1123,10 +1123,15 @@ void ARMAsmPrinter::emitJumpTableAddrs(const MachineInstr *MI) {
     const MCExpr *Expr = MCSymbolRefExpr::create(MBB->getSymbol(), OutContext);
 
     const ARMSubtarget &STI = MF->getSubtarget<ARMSubtarget>();
-    if (isPositionIndependent() || STI.isROPI())
+    if (isPositionIndependent() || STI.isROPI()) {
       Expr = MCBinaryExpr::createSub(Expr, MCSymbolRefExpr::create(JTISymbol,
                                                                    OutContext),
                                      OutContext);
+      // TC32 dispatch adds the table address minus 4 to the entry.
+      if (TM.getTargetTriple().isTC32())
+        Expr = MCBinaryExpr::createAdd(
+            Expr, MCConstantExpr::create(4, OutContext), OutContext);
+    }
     // If we're generating a table of Thumb addresses in static relocation
     // model, we need to add one to keep interworking correctly.
     else if (AFI->isThumbFunction())
@@ -2538,7 +2543,19 @@ void ARMAsmPrinter::emitInstruction(const MachineInstr *MI) {
                                        .addImm(2)
                                        .addImm(ARMCC::AL)
                                        .addReg(0));
-      EmitToStreamer(*OutStreamer, MCInstBuilder(ARM::tTC32NOP));
+      if (isPositionIndependent() ||
+          MF->getSubtarget<ARMSubtarget>().isROPI()) {
+        // The entries are relative. Adding PC here gives the table address
+        // minus 4 at either halfword alignment of the sequence.
+        EmitToStreamer(*OutStreamer, MCInstBuilder(ARM::tADDhirr)
+                                         .addReg(Idx)
+                                         .addReg(Idx)
+                                         .addReg(ARM::PC)
+                                         .addImm(ARMCC::AL)
+                                         .addReg(0));
+      } else {
+        EmitToStreamer(*OutStreamer, MCInstBuilder(ARM::tTC32NOP));
+      }
       EmitToStreamer(*OutStreamer, MCInstBuilder(ARM::tTC32NOP));
       EmitToStreamer(*OutStreamer, MCInstBuilder(ARM::tMOVr)
                                        .addReg(ARM::PC)
