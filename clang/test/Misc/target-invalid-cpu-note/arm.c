@@ -21,6 +21,7 @@
 // CHECK-SAME: {{^}}, arm920t
 // CHECK-SAME: {{^}}, arm922t
 // CHECK-SAME: {{^}}, arm940t
+// CHECK-SAME: {{^}}, tc32
 // CHECK-SAME: {{^}}, ep9312
 // CHECK-SAME: {{^}}, arm10tdmi
 // CHECK-SAME: {{^}}, arm1020t
