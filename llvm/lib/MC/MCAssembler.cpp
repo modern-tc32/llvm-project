@@ -664,8 +664,12 @@ void MCAssembler::writeSectionData(raw_ostream &OS,
   }
 
   flushPendingErrors();
+  // getSectionAddressSize() includes the TC32 tail padding, which the object
+  // writer appends after this function returns.
+  const MCFragment &Tail = *Sec->curFragList()->Tail;
+  (void)Tail;
   assert(getContext().hadError() ||
-         OS.tell() - Start == getSectionAddressSize(*Sec));
+         OS.tell() - Start == getFragmentOffset(Tail) + Tail.getSize());
 }
 
 void MCAssembler::layout() {
