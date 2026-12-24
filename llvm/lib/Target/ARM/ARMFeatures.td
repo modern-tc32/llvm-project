@@ -7,6 +7,11 @@ def ModeThumb             : SubtargetFeature<"thumb-mode", "IsThumb",
                                              "true", "Thumb mode",
                                              [], InlineMustMatch>;
 
+// Set from the triple. TC32 reuses a few Thumb1 opcodes for other instructions.
+def ModeTC32              : SubtargetFeature<"mode-tc32", "IsTC32Mode",
+                                             "true", "TC32 mode",
+                                             [], InlineMustMatch>;
+
 // True if we're using software floating point features.
 def ModeSoftFloat         : SubtargetFeature<"soft-float","UseSoftFloat",
                                              "true", "Use software floating "

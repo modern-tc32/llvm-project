@@ -158,6 +158,12 @@ def IsThumb1Only     : Predicate<"Subtarget->isThumb1Only()">;
 // TC32 is Thumb1-only but has no Thumb1 negate; keep the generic pattern off it.
 def NotTC32         : Predicate<"!Subtarget->getTargetTriple().isTC32()">;
 def IsTC32           : Predicate<"Subtarget->getTargetTriple().isTC32()">;
+def IsTC32Encoding   : Predicate<"Subtarget->getTargetTriple().isTC32()">,
+                                 AssemblerPredicate<(all_of ModeTC32), "tc32">;
+// For instructions that neither the TC32 selector nor its MC layer may use.
+def NotTC32Encoding  : Predicate<"!Subtarget->getTargetTriple().isTC32()">,
+                                 AssemblerPredicate<(all_of (not ModeTC32)),
+                                                    "non-tc32">;
 def IsThumb2         : Predicate<"Subtarget->isThumb2()">,
                                  AssemblerPredicate<(all_of ModeThumb, FeatureThumb2),
                                                     "thumb2">;

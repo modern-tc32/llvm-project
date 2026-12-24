@@ -135,6 +135,8 @@ void ARMInstPrinter::printInst(const MCInst *MI, uint64_t Address,
     printAnnotation(O, Annot);
     return;
   case ARM::tRSB:
+    if (!STI.getTargetTriple().isTC32())
+      break;
     // rsbs Rd, Rn, #0 is the TC32 negate tnegs (same encoding as tTC32NEG).
     // Operands: Rd, cc_out (CPSR), Rn, predicate, predicate register.
     O << "tnegs\t";

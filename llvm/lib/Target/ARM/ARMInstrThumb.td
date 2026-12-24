@@ -1379,7 +1379,7 @@ let Defs = [CPSR] in
 def tTC32NEG :
   T1pI<(outs tGPR:$Rd), (ins tGPR:$Rn), IIC_iALUi,
        "tnegs", "\t$Rd, $Rn", []>, T1DataProcessing<0b1001>,
-  Sched<[WriteALU]> {
+  Requires<[IsThumb, IsThumb1Only, IsTC32Encoding]>, Sched<[WriteALU]> {
   bits<3> Rd;
   bits<3> Rn;
   let Inst{5-3} = Rn;
@@ -1506,7 +1506,7 @@ def tTST :                      // A8.6.230
   T1pIDPEncode<0b1000, (outs), (ins tGPR:$Rn, tGPR:$Rm), IIC_iTSTr,
                "tst", "\t$Rn, $Rm",
                [(set CPSR, (ARMcmpZ (and_su tGPR:$Rn, tGPR:$Rm), 0))]>,
-               Requires<[IsThumb, IsThumb1Only, HasV6]>,
+               Requires<[IsThumb, IsThumb1Only, NotTC32Encoding]>,
                Sched<[WriteALU]>;
 
 let isCompare = 1, Defs = [CPSR] in
@@ -1567,7 +1567,7 @@ def : Pat<(ARMcmov tGPR:$false, tGPR:$true, imm:$cc, CPSR),
 
 def tADR : T1I<(outs tGPR:$Rd), (ins t_adrlabel:$addr, pred:$p),
                IIC_iALUi, "adr{$p}\t$Rd, $addr", []>,
-               T1Encoding<{1,0,1,0,0,?}>, Requires<[IsThumb, IsThumb1Only, HasV6]>, Sched<[WriteALU]> {
+               T1Encoding<{1,0,1,0,0,?}>, Requires<[IsThumb, IsThumb1Only, NotTC32Encoding]>, Sched<[WriteALU]> {
   bits<3> Rd;
   bits<8> addr;
   let Inst{10-8} = Rd;
