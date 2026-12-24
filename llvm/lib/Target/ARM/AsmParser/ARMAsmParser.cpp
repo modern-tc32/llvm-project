@@ -1137,10 +1137,14 @@ public:
   // relocable expression...
   bool isThumbMemPC() const {
     int64_t Val = 0;
+    // TC32 vendor assembly loads literals through expressions like "label+4".
+    const bool IsTC32 = Parser->getSTI().getTargetTriple().isTC32();
     if (isImm()) {
-      if (!isa<MCConstantExpr>(Imm.Val))
+      if (isa<MCSymbolRefExpr>(Imm.Val))
         return true;
       const MCConstantExpr *CE = dyn_cast<MCConstantExpr>(Imm.Val);
+      if (!CE)
+        return IsTC32;
       Val = CE->getValue();
     }
     else if (isGPRMem()) {
@@ -1149,7 +1153,7 @@ public:
       if (const auto *CE = dyn_cast<MCConstantExpr>(Memory.OffsetImm))
         Val = CE->getValue();
       else
-        return true;
+        return IsTC32;
     }
     else return false;
     return ((Val % 4) == 0) && (Val >= 0) && (Val <= 1020);
@@ -2880,13 +2884,11 @@ public:
         Inst.addOperand(MCOperand::createImm(CE->getValue()));
         return;
       }
-      const MCSymbolRefExpr *SR = cast<MCSymbolRefExpr>(Imm.Val);
-      Inst.addOperand(MCOperand::createExpr(SR));
+      Inst.addOperand(MCOperand::createExpr(getImm()));
       return;
     }
 
     assert(isGPRMem()  && "Unknown value type!");
-    assert(isa<MCConstantExpr>(Memory.OffsetImm) && "Unknown value type!");
     if (const auto *CE = dyn_cast<MCConstantExpr>(Memory.OffsetImm))
       Inst.addOperand(MCOperand::createImm(CE->getValue()));
     else
