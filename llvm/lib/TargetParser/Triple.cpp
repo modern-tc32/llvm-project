@@ -132,6 +132,7 @@ StringRef Triple::getArchTypeName(ArchType Kind) {
   case systemz:        return "s390x";
   case tce:            return "tce";
   case tcele:          return "tcele";
+  case tcele64:        return "tcele64";
   case tc32:           return "tc32";
   case thumb:          return "thumb";
   case thumbeb:        return "thumbeb";
