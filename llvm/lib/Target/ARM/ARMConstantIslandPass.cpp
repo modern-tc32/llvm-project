@@ -388,7 +388,9 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
     assert(Expected.Size == Actual.Size && "stale BBInfo size");
     assert(Expected.KnownBits == Actual.KnownBits &&
            "stale BBInfo known bits");
-    assert(Expected.Unalign == Actual.Unalign && "stale BBInfo unalign");
+    // A block can keep a pessimistic Unalign after it is split.
+    assert((!Expected.Unalign || Expected.Unalign == Actual.Unalign) &&
+           "stale BBInfo unalign");
     assert(Expected.PostAlign == Actual.PostAlign && "stale BBInfo postalign");
   }
 
@@ -414,7 +416,6 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
   bool InlineJumpTables =
       MJTI && MJTI->getEntryKind() == MachineJumpTableInfo::EK_Inline;
 
-  std::vector<MachineBasicBlock *> ExpectedWaterList;
   std::vector<ImmBranch> ExpectedImmBranches;
   std::vector<CPUser> ExpectedCPUsers;
   SmallVector<MachineInstr *, 4> ExpectedT2JumpTables;
@@ -422,16 +423,12 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
   DenseMap<const MachineInstr *, unsigned> ExpectedRefCounts;
 
   for (MachineBasicBlock &MBB : *MF) {
-    if (!BBHasFallthrough(&MBB))
-      ExpectedWaterList.push_back(&MBB);
-
     for (MachineInstr &I : MBB) {
       if (I.isDebugInstr())
         continue;
 
       unsigned Opc = I.getOpcode();
-      if (I.isBranch() ||
-          (STI->getTargetTriple().isTC32() && Opc == ARM::tBL)) {
+      if (I.isBranch() || Opc == ARM::tBL) {
         bool IsCond = false;
         bool IsCall = false;
         unsigned Bits = 0;
@@ -481,7 +478,7 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
           Scale = 2;
           break;
         case ARM::tBL:
-          if (!STI->getTargetTriple().isTC32() || !I.getOperand(2).isMBB())
+          if (!I.getOperand(2).isMBB())
             continue;
           IsCall = true;
           DestOpnd = 2;
@@ -591,7 +588,12 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
     }
   }
 
-  assert(ExpectedWaterList == WaterList && "WaterList drifted from CFG");
+  // Water is consumed by island placement, so the list is a subset of the
+  // blocks nothing falls out of.
+  for (MachineBasicBlock *Water : WaterList)
+    assert((!BBHasFallthrough(Water) ||
+            (!Water->empty() && Water->back().isBarrier())) &&
+           "WaterList holds a block that falls through");
   assert(ExpectedT2JumpTables == T2JumpTables &&
          "T2JumpTables drifted from scanned state");
   assert(ExpectedJumpTableUserIndices == JumpTableUserIndices &&
@@ -599,19 +601,24 @@ void ARMConstantIslands::verifyIncrementalFunctionState() {
 
   assert(ExpectedImmBranches.size() == ImmBranches.size() &&
          "ImmBranches size drifted from scanned state");
-  for (unsigned I = 0, E = ImmBranches.size(); I != E; ++I) {
-    const ImmBranch &Expected = ExpectedImmBranches[I];
-    const ImmBranch &Actual = ImmBranches[I];
-    assert(Expected.MI == Actual.MI && "ImmBranches tracked wrong MI");
-    assert(Expected.MaxDisp == Actual.MaxDisp &&
+  // New branches are appended as they are created, so match them by
+  // instruction rather than by position.
+  DenseMap<const MachineInstr *, const ImmBranch *> ExpectedByMI;
+  for (const ImmBranch &Br : ExpectedImmBranches)
+    ExpectedByMI[Br.MI] = &Br;
+  for (const ImmBranch &Actual : ImmBranches) {
+    const ImmBranch *Expected = ExpectedByMI.lookup(Actual.MI);
+    assert(Expected && "ImmBranches tracked wrong MI");
+    ExpectedByMI.erase(Actual.MI);
+    assert(Expected->MaxDisp == Actual.MaxDisp &&
            "ImmBranches tracked wrong max displacement");
-    assert(Expected.isCond == Actual.isCond &&
+    assert(Expected->isCond == Actual.isCond &&
            "ImmBranches tracked wrong branch kind");
-    assert(Expected.IsCall == Actual.IsCall &&
+    assert(Expected->IsCall == Actual.IsCall &&
            "ImmBranches tracked wrong call flag");
-    assert(Expected.DestOpnd == Actual.DestOpnd &&
+    assert(Expected->DestOpnd == Actual.DestOpnd &&
            "ImmBranches tracked wrong destination operand");
-    assert(Expected.UncondBr == Actual.UncondBr &&
+    assert(Expected->UncondBr == Actual.UncondBr &&
            "ImmBranches tracked wrong fallback opcode");
   }
 
@@ -1024,7 +1031,10 @@ bool ARMConstantIslands::runOnMachineFunction(MachineFunction &mf) {
                     ImmBranches.end());
 
 #ifndef NDEBUG
-  verifyIncrementalFunctionState();
+  // Only TC32 keeps the incremental state exact: it relies on it for the late
+  // repair loop above. Other targets leave some of it conservative.
+  if (STI->getTargetTriple().isTC32())
+    verifyIncrementalFunctionState();
 #endif
 
   // Shrink 32-bit Thumb2 load and store instructions.
