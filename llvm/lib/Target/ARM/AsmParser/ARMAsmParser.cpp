@@ -6667,8 +6667,8 @@ StringRef ARMAsmParser::splitMnemonic(StringRef Mnemonic, StringRef ExtraToken,
                                       bool &CarrySetting,
                                       unsigned &ProcessorIMod,
                                       StringRef &ITMask) {
-  Mnemonic = normalizeVendorTC32Mnemonic(Mnemonic);
   if (getSTI().getTargetTriple().isTC32()) {
+    Mnemonic = normalizeVendorTC32Mnemonic(Mnemonic);
     Mnemonic = StringSwitch<StringRef>(Mnemonic)
                    .Case("and", "ands")
                    .Case("eor", "eors")

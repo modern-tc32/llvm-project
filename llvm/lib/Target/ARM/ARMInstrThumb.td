@@ -354,7 +354,7 @@ def : tInstAlias<"sevl$p", (tHINT 5, pred:$p), 1> {
   let Predicates = [IsThumb2, HasV8];
 }
 
-let hasSideEffects = 1 in {
+let hasSideEffects = 1, Predicates = [IsThumb, IsTC32Encoding] in {
 def tTC32MCSR : TC32SpecialLoReg<0b0110101111000, (outs), (ins tGPR:$Rd),
                                  "tmcsr\t$Rd">, Sched<[WriteALU]>;
 def tTC32MSSR : TC32SpecialLoReg<0b0110101111010, (outs), (ins tGPR:$Rd),
@@ -365,7 +365,7 @@ def tTC32MRSS : TC32SpecialLoReg<0b0110101111011, (outs tGPR:$Rd), (ins),
 
 let hasSideEffects = 1, isTerminator = 1, isBarrier = 1, isReturn = 1 in
 def tTC32RETI : T1I<(outs), (ins), NoItinerary, "treti", []>, Encoding16,
-                Sched<[WriteBr]> {
+                Requires<[IsThumb, IsTC32Encoding]>, Sched<[WriteBr]> {
   let Inst{15-0} = 0b0110100100000000;
 }
 
@@ -644,7 +644,7 @@ let isBranch = 1, isTerminator = 1, isBarrier = 1 in {
   // TC32 codegen has a dedicated 32-bit long form for TJ.
   def tTC32B32 : ThumbXI<(outs), (ins t_brtarget:$target), AddrModeNone, 4,
                          IIC_Br, "tj\t$target", "", []>,
-                 Sched<[WriteBr]> {
+                 Requires<[IsThumb, IsTC32Encoding]>, Sched<[WriteBr]> {
     // TC32-only: keep out of the generic Thumb decoder tables.
     let DecoderNamespace = "TC32";
     bits<24> target;
@@ -695,7 +695,7 @@ let isBranch = 1, isTerminator = 1, hasSideEffects = 0 in {
 
   def tTC32Bcc32 : ThumbXI<(outs), (ins thumb_bcc_target:$target, pred:$p),
                            AddrModeNone, 4, IIC_Br, "tj${p}\t$target", "", []>,
-                    Sched<[WriteBr]> {
+                    Requires<[IsThumb, IsTC32Encoding]>, Sched<[WriteBr]> {
     // TC32-only: keep out of the generic Thumb decoder tables.
     let DecoderNamespace = "TC32";
     bits<4> p;
@@ -1512,7 +1512,8 @@ def tTST :                      // A8.6.230
 let isCompare = 1, Defs = [CPSR] in
 def tTC32TST :
   T1pIDPEncode<0b1000, (outs), (ins tGPR:$Rn, tGPR:$Rm), IIC_iTSTr,
-               "tnand", "\t$Rn, $Rm", []>, Sched<[WriteALU]> {
+               "tnand", "\t$Rn, $Rm", []>,
+  Requires<[IsThumb, IsThumb1Only, IsTC32Encoding]>, Sched<[WriteALU]> {
   let isAsmParserOnly = 1;
 }
 
