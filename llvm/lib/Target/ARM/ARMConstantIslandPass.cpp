@@ -2856,9 +2856,8 @@ ARMConstantIslands::fixupUnconditionalBr(ImmBranch &Br) {
       if (!Changed && (AFI->isLRSpilled() || CurrBrMI == MI)) {
         Br.MaxDisp = (1 << 21) * 2;
         if (AFI->isLRSpilled()) {
+          // tB and tBfar are both 4 bytes on TC32, so the size is unchanged.
           MI = ReplaceWithTBfar(MI, FinalDestBB);
-          BBInfo[MBB->getNumber()].Size += 2;
-          BBUtils->adjustBBOffsetsAfter(MBB);
         } else {
           MI = ReplaceWithLRPreservingTBfar(MI, FinalDestBB, DestOff < SrcOff);
         }
