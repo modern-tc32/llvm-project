@@ -178,11 +178,13 @@ class MCAsmStreamer final : public MCAsmBaseStreamer {
   bool ShowInst = false;
   bool UseDwarfDirectory = false;
 
-  // TC32 section injection state
-  bool TC32SectionSeen = false;
-  std::string TC32LastSectionName = ".text";
-  std::string TC32LastSectionExtra;
+  // TC32 section injection state: an object whose .type has been seen but whose
+  // section is not final yet, and the code alignment preceding a function.
   std::string TC32PendingObjectSymbol;
+  MaybeAlign TC32CodeAlign;
+
+  void emitTC32SymbolSection(StringRef SymName);
+  void flushTC32PendingObject();
 
   void EmitRegisterName(int64_t Register);
   void PrintQuotedString(StringRef Data, raw_ostream &OS) const;
@@ -280,7 +282,6 @@ public:
 
   void switchSection(MCSection *Section, uint32_t Subsection) override;
   bool popSection() override;
-  void resetTC32SectionState() override { TC32SectionSeen = false; }
 
   void emitELFSymverDirective(const MCSymbol *OriginalSym, StringRef Name,
                               bool KeepOriginalSym) override;
@@ -672,64 +673,45 @@ void MCAsmStreamer::emitExplicitComments() {
   ExplicitCommentToEmit.clear();
 }
 
+// TC32 assembly puts each function and object defined in a default section into
+// a section of its own, so that --gc-sections can drop it. Sections chosen by
+// the source or by -ffunction-sections and -fdata-sections are left alone.
+void MCAsmStreamer::emitTC32SymbolSection(StringRef SymName) {
+  if (!getContext().isELF())
+    return;
+  auto *Sec = static_cast<MCSectionELF *>(getCurrentSectionOnly());
+  if (!Sec || Sec->isUnique() || Sec->getGroup())
+    return;
+
+  StringRef Name = Sec->getName();
+  // A name ending in a dot is a hot or cold prefix such as .text.unlikely.
+  bool IsPrefix = Name.starts_with(".text.") && Name.ends_with(".");
+  if (!IsPrefix && Name != ".text" && Name != ".data" && Name != ".bss" &&
+      Name != ".rodata" && Name != ".data.rel.ro")
+    return;
+
+  MCSection *SymSec = getContext().getELFSection(
+      Name + (IsPrefix ? "" : ".") + SymName, Sec->getType(), Sec->getFlags());
+  MAI->printSwitchToSection(*SymSec, 0, getContext().getTargetTriple(), OS);
+  // The alignment emitted before .type applied to the previous section.
+  if (TC32CodeAlign)
+    emitAlignmentDirective(TC32CodeAlign->value(), std::nullopt, 1, 0);
+}
+
+void MCAsmStreamer::flushTC32PendingObject() {
+  if (TC32PendingObjectSymbol.empty())
+    return;
+  std::string SymName = std::move(TC32PendingObjectSymbol);
+  TC32PendingObjectSymbol.clear();
+  emitTC32SymbolSection(SymName);
+}
+
 void MCAsmStreamer::switchSection(MCSection *Section, uint32_t Subsection) {
   MCSectionSubPair Cur = getCurrentSection();
   if (!EmittedSectionDirective ||
       MCSectionSubPair(Section, Subsection) != Cur) {
     EmittedSectionDirective = true;
-
-    // TC32: Track the current section and handle pending object injection
-    if (getContext().getTargetTriple().isTC32() && getContext().isELF()) {
-      auto *ElfSec = static_cast<MCSectionELF *>(Section);
-      {
-        StringRef SecName = ElfSec->getName();
-        bool IsShorthand = MAI->shouldOmitSectionDirective(SecName);
-
-        // Build section extra attributes (only for non-shorthand sections)
-        std::string Extra;
-        if (!IsShorthand) {
-          unsigned Flags = ElfSec->getFlags();
-          unsigned Type = ElfSec->getType();
-          if (Flags || Type) {
-            Extra = ",\"";
-            if (Flags & ELF::SHF_ALLOC) Extra += 'a';
-            if (Flags & ELF::SHF_EXECINSTR) Extra += 'x';
-            if (Flags & ELF::SHF_WRITE) Extra += 'w';
-            if (Flags & ELF::SHF_MERGE) Extra += 'M';
-            if (Flags & ELF::SHF_STRINGS) Extra += 'S';
-            Extra += "\",%";
-            if (Type == ELF::SHT_PROGBITS) Extra += "progbits";
-            else if (Type == ELF::SHT_NOBITS) Extra += "nobits";
-            else if (Type == ELF::SHT_NOTE) Extra += "note";
-            if (ElfSec->getEntrySize())
-              Extra += "," + std::to_string(ElfSec->getEntrySize());
-          }
-        }
-
-        // Flush pending object: inject its section before the new section switch
-        if (!TC32PendingObjectSymbol.empty()) {
-          if (SecName != ".ram_code") {
-            OS << "\t.section " << SecName << "." << TC32PendingObjectSymbol
-               << Extra << "\n";
-          }
-          TC32PendingObjectSymbol.clear();
-        }
-
-        TC32LastSectionName = SecName.str();
-        TC32LastSectionExtra = Extra;
-        if (IsShorthand) {
-          TC32SectionSeen = false;
-        } else if (SecName.starts_with(".text")) {
-          // .text.* section switches (e.g. .text.unlikely., .text.__aeabi_*)
-          // get commented out in TC32 assembly, so the TC32 per-function
-          // section injection must still fire for these.
-          TC32SectionSeen = false;
-        } else {
-          TC32SectionSeen = true;
-        }
-      }
-    }
-
+    TC32CodeAlign = std::nullopt;
     if (MCTargetStreamer *TS = getTargetStreamer()) {
       TS->changeSection(Cur.first, Section, Subsection, OS);
     } else {
@@ -745,39 +727,6 @@ bool MCAsmStreamer::popSection() {
     return false;
   auto [Sec, Subsec] = getCurrentSection();
   MAI->printSwitchToSection(*Sec, Subsec, getContext().getTargetTriple(), OS);
-
-  // TC32: Update section tracking state to match the restored section
-  if (getContext().getTargetTriple().isTC32() && getContext().isELF()) {
-    auto *ElfSec = static_cast<MCSectionELF *>(Sec);
-    {
-      StringRef SecName = ElfSec->getName();
-      TC32LastSectionName = SecName.str();
-      TC32SectionSeen = true;
-      if (SecName == ".text" || SecName == ".data" || SecName == ".bss") {
-        TC32SectionSeen = false;
-        TC32LastSectionExtra = "";
-      } else {
-        unsigned Flags = ElfSec->getFlags();
-        unsigned Type = ElfSec->getType();
-        std::string Extra;
-        if (Flags || Type) {
-          Extra = ",\"";
-          if (Flags & ELF::SHF_ALLOC) Extra += 'a';
-          if (Flags & ELF::SHF_EXECINSTR) Extra += 'x';
-          if (Flags & ELF::SHF_WRITE) Extra += 'w';
-          if (Flags & ELF::SHF_MERGE) Extra += 'M';
-          if (Flags & ELF::SHF_STRINGS) Extra += 'S';
-          Extra += "\",%";
-          if (Type == ELF::SHT_PROGBITS) Extra += "progbits";
-          else if (Type == ELF::SHT_NOBITS) Extra += "nobits";
-          else if (Type == ELF::SHT_NOTE) Extra += "note";
-          if (ElfSec->getEntrySize())
-            Extra += "," + std::to_string(ElfSec->getEntrySize());
-        }
-        TC32LastSectionExtra = Extra;
-      }
-    }
-  }
 
   return true;
 }
@@ -802,13 +751,8 @@ void MCAsmStreamer::emitLabel(MCSymbol *Symbol, SMLoc Loc) {
       getContext().getObjectFileType() != MCContext::IsCOFF)
     Symbol->setOffset(0);
 
-  // TC32: Flush pending object section injection before the label
-  if (getContext().getTargetTriple().isTC32() &&
-      !TC32PendingObjectSymbol.empty()) {
-    OS << "\t.section " << TC32LastSectionName << "."
-       << TC32PendingObjectSymbol << TC32LastSectionExtra << "\n";
-    TC32PendingObjectSymbol.clear();
-  }
+  flushTC32PendingObject();
+  TC32CodeAlign = std::nullopt;
 
   Symbol->print(OS, MAI);
   OS << MAI->getLabelSuffix();
@@ -983,28 +927,15 @@ bool MCAsmStreamer::emitSymbolAttribute(MCSymbol *Symbol,
     }
     EmitEOL();
 
-    // TC32: Inject .section directive after .type for functions and objects
     if (getContext().getTargetTriple().isTC32()) {
-      std::string SymName = Symbol->getName().str();
-      if (Attribute == MCSA_ELF_TypeFunction && !TC32SectionSeen) {
-        if (TC32LastSectionName != ".ram_code") {
-          OS << "\t.section " << TC32LastSectionName << "." << SymName
-             << TC32LastSectionExtra << "\n";
-        }
-      } else if (Attribute == MCSA_ELF_TypeObject) {
-        TC32PendingObjectSymbol = SymName;
-      }
+      if (Attribute == MCSA_ELF_TypeFunction)
+        emitTC32SymbolSection(Symbol->getName());
+      else if (Attribute == MCSA_ELF_TypeObject)
+        TC32PendingObjectSymbol = Symbol->getName().str();
     }
     return true;
   case MCSA_Global: // .globl/.global
-    // TC32: Flush pending object section injection before .global
-    if (getContext().getTargetTriple().isTC32() &&
-        !TC32PendingObjectSymbol.empty()) {
-      std::string SecName = TC32LastSectionName;
-      OS << "\t.section " << SecName << "." << TC32PendingObjectSymbol
-         << TC32LastSectionExtra << "\n";
-      TC32PendingObjectSymbol.clear();
-    }
+    flushTC32PendingObject();
     OS << MAI->getGlobalDirective();
     break;
   case MCSA_LGlobal:        OS << "\t.lglobl\t";          break;
@@ -1321,17 +1252,8 @@ void MCAsmStreamer::emitELFSize(MCSymbol *Symbol, const MCExpr *Value) {
 
 void MCAsmStreamer::emitCommonSymbol(MCSymbol *Symbol, uint64_t Size,
                                      Align ByteAlignment) {
-  // TC32: .comm objects belong to .data — flush pending object with .data parent
-  if (getContext().getTargetTriple().isTC32() &&
-      !TC32PendingObjectSymbol.empty()) {
-    if (TC32LastSectionName != ".ram_code") {
-      OS << "\t.section .data." << TC32PendingObjectSymbol << "\n";
-    }
-    TC32PendingObjectSymbol.clear();
-    TC32LastSectionName = ".data";
-    TC32LastSectionExtra = "";
-    TC32SectionSeen = false;
-  }
+  // A common symbol has no section of its own.
+  TC32PendingObjectSymbol.clear();
 
   OS << "\t.comm\t";
   Symbol->print(OS, MAI);
@@ -1734,15 +1656,7 @@ void MCAsmStreamer::emitAlignmentDirective(uint64_t ByteAlignment,
                                            std::optional<int64_t> Value,
                                            unsigned ValueSize,
                                            unsigned MaxBytesToEmit) {
-  // TC32: Flush pending object section injection before .align
-  if (getContext().getTargetTriple().isTC32() &&
-      !TC32PendingObjectSymbol.empty()) {
-    if (TC32LastSectionName != ".ram_code") {
-      OS << "\t.section " << TC32LastSectionName << "."
-         << TC32PendingObjectSymbol << TC32LastSectionExtra << "\n";
-    }
-    TC32PendingObjectSymbol.clear();
-  }
+  flushTC32PendingObject();
 
   if (MAI->isAIX()) {
     if (!isPowerOf2_64(ByteAlignment))
@@ -1823,6 +1737,8 @@ void MCAsmStreamer::emitValueToAlignment(Align Alignment, int64_t Fill,
 void MCAsmStreamer::emitCodeAlignment(Align Alignment,
                                       const MCSubtargetInfo &STI,
                                       unsigned MaxBytesToEmit) {
+  if (getContext().getTargetTriple().isTC32())
+    TC32CodeAlign = Alignment;
   // Emit with a text fill value.
   if (MAI->getTextAlignFillValue())
     emitAlignmentDirective(Alignment.value(), MAI->getTextAlignFillValue(), 1,

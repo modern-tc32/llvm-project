@@ -143,7 +143,6 @@ ARMTargetAsmStreamer::ARMTargetAsmStreamer(MCStreamer &S,
 void ARMTargetAsmStreamer::emitFnStart() { OS << "\t.fnstart\n"; }
 void ARMTargetAsmStreamer::emitFnEnd() {
   OS << "\t.fnend\n";
-  getStreamer().resetTC32SectionState();
 }
 void ARMTargetAsmStreamer::emitCantUnwind() { OS << "\t.cantunwind\n"; }
 
