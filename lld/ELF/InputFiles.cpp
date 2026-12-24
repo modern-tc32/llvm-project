@@ -1752,11 +1752,11 @@ static uint16_t getBitcodeMachineKind(Ctx &ctx, StringRef path,
     return EM_AMDGPU;
   case Triple::arm:
   case Triple::armeb:
-  case Triple::tc32:
-    return EM_TC32;
   case Triple::thumb:
   case Triple::thumbeb:
     return EM_ARM;
+  case Triple::tc32:
+    return EM_TC32;
   case Triple::avr:
     return EM_AVR;
   case Triple::hexagon:
