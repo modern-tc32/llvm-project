@@ -56,7 +56,7 @@ jobs:
             is_windows: false
             build_32_bits: false
           - host: macos-arm64
-            runs_on: macos-26
+            runs_on: macos-latest
             archive_ext: tar.gz
             is_windows: false
             build_32_bits: false
