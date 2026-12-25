@@ -55,12 +55,13 @@ jobs:
             archive_ext: tar.gz
             is_windows: false
             build_32_bits: false
-          # Disabled while GitHub is short of hosted macOS arm64 runners.
-          # - host: macos-arm64
-          #   runs_on: macos-latest
-          #   archive_ext: tar.gz
-          #   is_windows: false
-          #   build_32_bits: false
+          # Optional: hosted arm64 runners are scarce, so the prerelease is
+          # published without this host if its job does not finish.
+          - host: macos-arm64
+            runs_on: macos-latest
+            archive_ext: tar.gz
+            is_windows: false
+            build_32_bits: false
           - host: windows-amd64
             runs_on: windows-latest
             archive_ext: zip
@@ -630,7 +631,8 @@ jobs:
 
   publish-prerelease:
     needs: build-toolchain
-    if: github.event_name != 'pull_request'
+    # Run even if a matrix job failed; the required archives are checked below.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     name: Publish prerelease
     runs-on: ubuntu-latest
     permissions:
@@ -678,6 +680,21 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: Check required archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          for kind in toolchain rust-llvm; do
+            for archive in linux-amd64.tar.gz linux-arm64.tar.gz \
+                           macos-amd64.tar.gz windows-amd64.zip; do
+              file="release-artifacts/tc32-llvm-${kind}-${archive}"
+              if [ ! -f "$file" ]; then
+                echo "missing required archive: $file" >&2
+                exit 1
+              fi
+            done
+          done
+
       - name: Write release notes
         shell: bash
         env:
@@ -691,7 +708,7 @@ jobs:
           Source commit: \`${{ github.sha }}\`
           Workflow run: \`${{ github.run_id }}\`
 
-          Included archives for Linux, macOS, and Windows:
+          Included archives for Linux, macOS, and Windows (macOS arm64 only if it was built):
           - \`tc32-llvm-toolchain-<host>.tar.gz\` or \`.zip\`: toolchain-only distribution
           - \`tc32-llvm-rust-llvm-<host>.tar.gz\` or \`.zip\`: Rust-compatible full distribution
 
