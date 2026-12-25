@@ -2384,7 +2384,14 @@ void ARMConstantIslands::removeDeadCPEMI(MachineInstr *CPEMI) {
     CPEBB->setAlignment(getCPEAlign(&*CPEBB->begin()));
   }
 
-  BBUtils->adjustBBOffsetsAfter(CPEBB);
+  // The offset of a block already includes the padding for its own alignment,
+  // so after lowering the alignment it has to be recomputed from its layout
+  // predecessor. Starting at CPEBB would leave its offset and known bits stale.
+  // Upstream keeps the conservative values; only TC32 verifies the state.
+  if (STI->getTargetTriple().isTC32() && CPEBB != &MF->front())
+    BBUtils->adjustBBOffsetsAfter(&*--CPEBB->getIterator());
+  else
+    BBUtils->adjustBBOffsetsAfter(CPEBB);
   // An island has only one predecessor BB and one successor BB. Check if
   // this BB's predecessor jumps directly to this BB's successor. This
   // shouldn't happen currently.
